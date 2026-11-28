@@ -31,6 +31,26 @@ const COUNTRY_CODES = [
 
 const MAX_NIGHTS = 60;
 
+/** FE-42: areas guests can pick on the Preferences step. "Other" opens a text box. */
+const LOCATIONS = ['Lekki', 'Ikoyi', 'Victoria Island', 'Banana Island'];
+const OTHER_LOCATION = 'OTHER';
+/** Ocean view / waterfront is only offered for these areas */
+const OCEAN_VIEW_LOCATIONS = ['Lekki', 'Ikoyi', 'Victoria Island'];
+const OCEAN_VIEW = 'OCEAN_VIEW';
+/** FE-42: "Affordable" is no longer offered as an experience style */
+const HIDDEN_EXPERIENCE_STYLES = ['AFFORDABLE'];
+
+const offersOceanView = (locations) => locations.some((l) => OCEAN_VIEW_LOCATIONS.includes(l));
+
+/** "Lekki, Ikoyi, Ajah" from the picked areas plus the typed one */
+const locationSummary = (form) =>
+  [
+    ...form.preferred_locations.filter((l) => l !== OTHER_LOCATION),
+    ...(form.preferred_locations.includes(OTHER_LOCATION) && form.preferred_location_other.trim()
+      ? [form.preferred_location_other.trim()]
+      : []),
+  ].join(', ');
+
 const EMPTY_FORM = {
   purpose: '',
   visiting_from: '',
@@ -47,6 +67,8 @@ const EMPTY_FORM = {
   experience_style: '',
   budget_text: '',
   budget_covers: 'ENTIRE_TRIP',
+  preferred_locations: [],
+  preferred_location_other: '',
   other_preferences: [],
   full_name: '',
   email: '',
@@ -94,7 +116,12 @@ function validateStep(step, form) {
   }
   if (step === 2 && form.experiences.length === 0) return 'Choose at least one experience.';
   if (step === 3) {
-    if (!form.experience_style) return 'Choose your preferred experience style.';
+    if (!form.experience_style || HIDDEN_EXPERIENCE_STYLES.includes(form.experience_style)) {
+      return 'Choose your preferred experience style.';
+    }
+    if (form.preferred_locations.includes(OTHER_LOCATION) && !form.preferred_location_other.trim()) {
+      return 'Enter your preferred location.';
+    }
     const budget = parseBudget(form.budget_text);
     if (budget === null) return 'Enter a budget like 500,000 or 500,000 – 1,000,000.';
     if (budget.max !== undefined && budget.max < budget.min) return 'The maximum budget must be at least the minimum.';
@@ -112,6 +139,13 @@ function buildPayload(form) {
   const budget = parseBudget(form.budget_text) || {};
   const local = form.local_number.replace(/\D/g, '').replace(/^0+/, '');
   const optional = (value) => (value && String(value).trim() ? String(value).trim() : undefined);
+  // The API has no location field yet, so the areas go at the top of the notes the concierge team reads
+  const locations = locationSummary(form);
+  const notes = [locations && `Preferred location: ${locations}`, optional(form.additional_notes)].filter(Boolean).join('\n\n');
+  // Ocean view only makes sense for the waterfront areas
+  const otherPreferences = offersOceanView(form.preferred_locations)
+    ? form.other_preferences
+    : form.other_preferences.filter((p) => p !== OCEAN_VIEW);
   return {
     purpose: form.purpose,
     visiting_from: form.visiting_from.trim(),
@@ -136,12 +170,12 @@ function buildPayload(form) {
           budget_covers: form.budget_covers,
         }
       : {}),
-    other_preferences: form.other_preferences.length ? form.other_preferences : undefined,
+    other_preferences: otherPreferences.length ? otherPreferences : undefined,
     full_name: form.full_name.trim(),
     email: form.email.trim(),
     whatsapp_number: `${form.country_code}${local}`,
     preferred_contact_method: form.preferred_contact_method,
-    additional_notes: optional(form.additional_notes),
+    additional_notes: optional(notes),
     accepted_terms: true,
   };
 }
@@ -624,6 +658,17 @@ function ExperiencesStep({ form, set, options }) {
 }
 
 function PreferencesStep({ form, set, options }) {
+  const experienceStyles = options.experience_styles.filter(({ value }) => !HIDDEN_EXPERIENCE_STYLES.includes(value));
+  const showOceanView = offersOceanView(form.preferred_locations);
+  const otherPreferences = options.other_preferences.filter(({ value }) => value !== OCEAN_VIEW || showOceanView);
+  const toggleLocation = (location) => {
+    const locations = toggle(form.preferred_locations, location);
+    set('preferred_locations')(locations);
+    // Untick ocean view once no waterfront area is picked, so a hidden choice isn't sent
+    if (!offersOceanView(locations) && form.other_preferences.includes(OCEAN_VIEW)) {
+      set('other_preferences')(form.other_preferences.filter((p) => p !== OCEAN_VIEW));
+    }
+  };
   return (
     <>
       <StepHeading
@@ -633,8 +678,8 @@ function PreferencesStep({ form, set, options }) {
       <div className="space-y-5">
         <div>
           <Label>Preferred experience style</Label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {options.experience_styles.map(({ value, label }) => (
+          <div className={`grid grid-cols-2 gap-2 ${experienceStyles.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
+            {experienceStyles.map(({ value, label }) => (
               <Chip
                 key={value}
                 selected={form.experience_style === value}
@@ -672,9 +717,32 @@ function PreferencesStep({ form, set, options }) {
           </div>
         </div>
         <div>
+          <Label optional>Preferred location</Label>
+          <div className="flex flex-wrap gap-2">
+            {LOCATIONS.map((location) => (
+              <Chip key={location} selected={form.preferred_locations.includes(location)} onClick={() => toggleLocation(location)}>
+                {location}
+              </Chip>
+            ))}
+            <Chip selected={form.preferred_locations.includes(OTHER_LOCATION)} onClick={() => toggleLocation(OTHER_LOCATION)}>
+              Other
+            </Chip>
+          </div>
+          {form.preferred_locations.includes(OTHER_LOCATION) && (
+            <input
+              value={form.preferred_location_other}
+              onChange={(e) => set('preferred_location_other')(e.target.value)}
+              placeholder="Enter your preferred location"
+              aria-label="Your preferred location"
+              className={`${inputClass} mt-3`}
+              maxLength={120}
+            />
+          )}
+        </div>
+        <div>
           <Label>Any other preferences?</Label>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {options.other_preferences.map(({ value, label }) => (
+            {otherPreferences.map(({ value, label }) => (
               <Checkbox
                 key={value}
                 checked={form.other_preferences.includes(value)}
@@ -755,7 +823,7 @@ function DetailsStep({ form, set, options }) {
             onChange={(e) => set('additional_notes')(e.target.value)}
             placeholder="Any special requests or information we should know?"
             rows={2}
-            maxLength={2000}
+            maxLength={1800}
             className={`${inputClass} h-auto resize-none py-2.5`}
           />
         </div>
