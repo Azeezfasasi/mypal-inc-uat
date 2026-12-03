@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { apiHeaders, apiUrl, isApiConfigured, unwrapList } from '../../../lib/api';
 import { Commet } from "react-loading-indicators";
+import { businessAreaLabel } from '../../../lib/businessArea';
 
 // Reusable card component
 const ExperienceCard = ({ id, imageSrc, title, description, rating, reviews, location }) => {
@@ -85,7 +86,7 @@ export default function FeaturedExperiences() {
           description: biz.description || 'No description available',
           rating: Number(biz.average_rating) || 0,
           reviews: Number(biz.total_reviews) || 0,
-          location: biz.address || biz.city || biz.state || biz.country || 'Not specified',
+          location: businessAreaLabel(biz),
           imageSrc: biz.image_url || '/images/default.svg',
         }));
 
