@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
+import { businessAreaLabel } from './lib/businessArea';
 
 export default function AllBusinesses() {
   const [allBusinesses, setAllBusinesses] = useState([]);
@@ -61,7 +62,7 @@ export default function AllBusinesses() {
               {catData.businesses.map((biz) => (
                 <li key={biz.id} className="border p-3 rounded-md">
                   <strong>{biz.business_name}</strong> – {biz.description} <br />
-                  Address: {biz.address || "Not specified"} <br />
+                  Area: {businessAreaLabel(biz)} <br />
                   Rating: {biz.average_rating || 0} ({biz.total_reviews || 0} reviews) <br />
                   {biz.image_url && (
                     <img

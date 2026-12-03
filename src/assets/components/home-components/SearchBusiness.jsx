@@ -3,6 +3,7 @@ import searchIcon from '../../images/search.svg';
 import locationIcon from '../../images/location.svg';
 import ClipLoader from "react-spinners/ClipLoader";
 import axios from 'axios';
+import { businessArea, businessAreaLabel, businessAreaMatches } from '../../../lib/businessArea';
 
 export default function SearchBusiness({ onSearchResults }) {
   const [query, setQuery] = useState('');
@@ -82,12 +83,7 @@ export default function SearchBusiness({ onSearchResults }) {
         const nameMatch = !q || [b.business_name, b.name, b.description, b.category?.name]
           .some((field) => (field || '').toLowerCase().includes(q));
 
-        const locationMatch = !location || (
-          (b.address || '').toLowerCase().includes(location.toLowerCase()) ||
-          (b.city || '').toLowerCase().includes(location.toLowerCase()) ||
-          (b.state || '').toLowerCase().includes(location.toLowerCase()) ||
-          (b.country || '').toLowerCase().includes(location.toLowerCase())
-        );
+        const locationMatch = businessAreaMatches(b, location);
 
         return nameMatch && locationMatch;
       });
@@ -107,10 +103,9 @@ export default function SearchBusiness({ onSearchResults }) {
         description: b.description || '',
         image: b.image_url,
         image_url: b.image_url,
-        address: b.address,
-        city: b.city,
-        state: b.state,
-        country: b.country,
+        // BE-82: public responses carry only the area (location.city / state / country)
+        address: businessAreaLabel(b, ''),
+        ...businessArea(b),
         is_verified: b.is_verified,
         cuisine_categories: b.cuisine_categories || [],
         menus: b.menus || [],

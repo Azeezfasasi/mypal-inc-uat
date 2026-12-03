@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
+import { businessAreaLabel } from '../lib/businessArea';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL;
 const API_KEY = import.meta.env.VITE_API_KEY;
@@ -161,7 +162,7 @@ export default function AllBusinessDetails() {
                       <img src={biz.image_url} alt={biz.business_name} className="w-full h-48 object-cover mb-2 rounded" />
                     )}
                     <p className="text-sm text-gray-500 mb-1">
-                      <strong>Location:</strong> {biz.city}, {biz.state}, {biz.country}
+                      <strong>Location:</strong> {businessAreaLabel(biz)}
                     </p>
                     <p className="text-sm text-gray-500 mb-1">
                       <strong>Rating:</strong> {biz.average_rating ?? "N/A"} ⭐

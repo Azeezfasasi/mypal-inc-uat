@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { Commet } from "react-loading-indicators";
+import { businessAreaLabel } from '../lib/businessArea';
 
 export default function CategoryApiCheckWithBusinesses() {
   const [categories, setCategories] = useState([]);
@@ -121,8 +122,7 @@ export default function CategoryApiCheckWithBusinesses() {
                             biz && typeof biz === 'object' ? (
                               <li key={biz.id || idx} className="border p-2 mb-2 rounded">
                                 <strong>{biz.business_name || biz.name || 'Unnamed Business'}</strong>
-                                {biz.city && <span> – {biz.city}</span>}
-                                {biz.state && <span>, {biz.state}</span>}
+                                <span> – {businessAreaLabel(biz, '')}</span>
                                 {biz.image_url && (
                                   <img src={biz.image_url} alt={biz.business_name || biz.name} style={{ width: "60px", marginLeft: "10px" }} />
                                 )}

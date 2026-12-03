@@ -4,6 +4,7 @@ import axios from 'axios';
 import useCategories from '../hooks/useCategories';
 import { Commet } from 'react-loading-indicators';
 import { Link } from 'react-router-dom';
+import { businessAreaLabel } from '../lib/businessArea';
 
 const ExperienceCard = ({ id, imageSrc, title, description, rating, reviews, location }) => (
   <div className="group bg-white rounded-[16.2px] border border-solid border-gray-300 overflow-hidden transition-transform duration-300 hover:scale-[1.02] hover:shadow-xl">
@@ -71,7 +72,7 @@ export default function BusinessListBySlug() {
           description: biz.description || 'No description available',
           rating: biz.average_rating || 0,
           reviews: biz.total_reviews || biz.reviews || 0,
-          location: biz.address || biz.city || 'Not specified',
+          location: businessAreaLabel(biz),
           imageSrc: biz.image_url || '/images/default.svg',
         }));
 
