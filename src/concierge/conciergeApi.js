@@ -100,8 +100,8 @@ export const useSendProposalMessage = (reference, token) =>
   });
 
 /** The PDF is a binary attachment; the filename is built here (Content-Disposition may be unreadable cross-origin) */
-export async function downloadProposalPdf(reference, token) {
-  const res = await fetch(apiUrl(proposalPath(reference, token, '/pdf')), { headers: apiHeaders() });
+async function downloadPdf(path, filename) {
+  const res = await fetch(apiUrl(path), { headers: apiHeaders() });
   if (!res.ok) {
     const json = await res.json().catch(() => null);
     throw new ConciergeApiError(res.status === 429 ? RATE_LIMIT_MESSAGE : json?.message || 'Could not download the PDF', res.status);
@@ -110,10 +110,47 @@ export async function downloadProposalPdf(reference, token) {
   const url = URL.createObjectURL(blob);
   const link = Object.assign(document.createElement('a'), {
     href: url,
-    download: `MyPal-Concierge-Proposal-${reference}.pdf`,
+    download: filename,
   });
   document.body.appendChild(link);
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
 }
+
+export const downloadProposalPdf = (reference, token) =>
+  downloadPdf(proposalPath(reference, token, '/pdf'), `MyPal-Concierge-Proposal-${reference}.pdf`);
+
+// ---------- Nightlife Concierge (BE-99) ----------
+// These calls use only the MP-NGT reference; there is no access token.
+
+const nightlifePath = (reference, suffix = '') => `/concierge/nightlife/proposals/${encodeURIComponent(reference)}${suffix}`;
+
+/** Clubs, their access types, table tiers and minimum spends, add-ons and the concierge fee rule */
+export const useNightlifeOptions = (enabled = true) =>
+  useQuery({
+    queryKey: ['concierge', 'nightlife', 'options'],
+    queryFn: () => request('/concierge/nightlife/options'),
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+    enabled,
+  });
+
+/** Sends the clubs and returns { proposal, whatsapp_share_text }; the server prices everything */
+export const useCreateNightlifeRequest = () =>
+  useMutation({ mutationFn: (payload) => request('/concierge/nightlife/requests', { method: 'POST', body: payload }) });
+
+/** Returns the updated proposal */
+export const useRequestNightlifeChanges = (reference) =>
+  useMutation({
+    mutationFn: (notes) => request(nightlifePath(reference, '/request-changes'), { method: 'POST', body: { notes } }),
+  });
+
+/** Returns { proposal, payment }; payment carries the Paystack link when one could be created */
+export const useApproveNightlifeProposal = (reference) =>
+  useMutation({
+    mutationFn: () => request(nightlifePath(reference, '/approve'), { method: 'POST', body: { initialize_payment: true } }),
+  });
+
+export const downloadNightlifePdf = (reference) =>
+  downloadPdf(nightlifePath(reference, '/pdf'), `MyPal-Nightlife-Proposal-${reference}.pdf`);

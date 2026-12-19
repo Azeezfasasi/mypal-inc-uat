@@ -7,6 +7,7 @@ import { Commet } from 'react-loading-indicators';
 import star from '../../images/star.svg';
 import useCategories from '../../../hooks/useCategories';
 import { apiHeaders, apiUrl, unwrapList } from '../../../lib/api';
+import { businessAreaLabel } from '../../../lib/businessArea';
 
 const PAGE_SIZE = 20;
 
@@ -16,7 +17,7 @@ const toCard = (biz) => ({
   description: biz.description || 'No description available',
   rating: Number(biz.average_rating) || 0,
   reviews: Number(biz.total_reviews) || 0,
-  location: biz.address || biz.city || 'Not specified',
+  location: businessAreaLabel(biz),
   imageSrc: biz.image_url || '/images/default.svg',
 });
 

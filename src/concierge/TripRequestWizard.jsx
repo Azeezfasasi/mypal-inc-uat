@@ -3,11 +3,17 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Mail, Minus, Plus, Sparkles, X } from 'lucide-react';
 import { FaWhatsapp } from 'react-icons/fa';
 import mypallogo from '../assets/images/mypallogo.svg';
-import { useConciergeOptions, useCreateTripRequest } from './conciergeApi';
+import { useConciergeOptions, useCreateNightlifeRequest, useCreateTripRequest, useNightlifeOptions } from './conciergeApi';
 import { formatPhone, nightsBetween, todayInLagos, whatsappLink } from './format';
 import { CATEGORY_IMAGES, conciergeImages } from './images';
+import { NightlifeDetailsStep, NightlifeOptionsStep, NightlifeProposal, NightlifeVenuesStep } from './NightlifeConcierge';
+import { EMPTY_NIGHTLIFE, NIGHT_STEPS, buildNightlifePayload, validateNightlife } from './nightlife';
 
 const STEPS = ['Trip Details', 'Travellers', 'Experiences', 'Preferences', 'Your Details'];
+
+/** FE-70: ticking this experience adds the Nightlife Concierge steps after Experiences */
+const NIGHTLIFE = 'NIGHTLIFE';
+const EXPERIENCES_STEP = 2;
 
 const STEP_ASIDE = [
   { image: conciergeImages.luxury, caption: 'A city of energy, culture and unforgettable experiences.' },
@@ -31,6 +37,26 @@ const COUNTRY_CODES = [
 
 const MAX_NIGHTS = 60;
 
+/** FE-42: areas guests can pick on the Preferences step. "Other" opens a text box. */
+const LOCATIONS = ['Lekki', 'Ikoyi', 'Victoria Island', 'Banana Island'];
+const OTHER_LOCATION = 'OTHER';
+/** Ocean view / waterfront is only offered for these areas */
+const OCEAN_VIEW_LOCATIONS = ['Lekki', 'Ikoyi', 'Victoria Island'];
+const OCEAN_VIEW = 'OCEAN_VIEW';
+/** FE-42: "Affordable" is no longer offered as an experience style */
+const HIDDEN_EXPERIENCE_STYLES = ['AFFORDABLE'];
+
+const offersOceanView = (locations) => locations.some((l) => OCEAN_VIEW_LOCATIONS.includes(l));
+
+/** "Lekki, Ikoyi, Ajah" from the picked areas plus the typed one */
+const locationSummary = (form) =>
+  [
+    ...form.preferred_locations.filter((l) => l !== OTHER_LOCATION),
+    ...(form.preferred_locations.includes(OTHER_LOCATION) && form.preferred_location_other.trim()
+      ? [form.preferred_location_other.trim()]
+      : []),
+  ].join(', ');
+
 const EMPTY_FORM = {
   purpose: '',
   visiting_from: '',
@@ -47,6 +73,8 @@ const EMPTY_FORM = {
   experience_style: '',
   budget_text: '',
   budget_covers: 'ENTIRE_TRIP',
+  preferred_locations: [],
+  preferred_location_other: '',
   other_preferences: [],
   full_name: '',
   email: '',
@@ -94,7 +122,12 @@ function validateStep(step, form) {
   }
   if (step === 2 && form.experiences.length === 0) return 'Choose at least one experience.';
   if (step === 3) {
-    if (!form.experience_style) return 'Choose your preferred experience style.';
+    if (!form.experience_style || HIDDEN_EXPERIENCE_STYLES.includes(form.experience_style)) {
+      return 'Choose your preferred experience style.';
+    }
+    if (form.preferred_locations.includes(OTHER_LOCATION) && !form.preferred_location_other.trim()) {
+      return 'Enter your preferred location.';
+    }
     const budget = parseBudget(form.budget_text);
     if (budget === null) return 'Enter a budget like 500,000 or 500,000 – 1,000,000.';
     if (budget.max !== undefined && budget.max < budget.min) return 'The maximum budget must be at least the minimum.';
@@ -108,10 +141,24 @@ function validateStep(step, form) {
   return null;
 }
 
-function buildPayload(form) {
+const whatsappNumber = (form) => `${form.country_code}${form.local_number.replace(/\D/g, '').replace(/^0+/, '')}`;
+
+function buildPayload(form, nightlifeReference) {
   const budget = parseBudget(form.budget_text) || {};
-  const local = form.local_number.replace(/\D/g, '').replace(/^0+/, '');
   const optional = (value) => (value && String(value).trim() ? String(value).trim() : undefined);
+  // The API has no location field yet, so the areas go at the top of the notes the concierge team reads
+  const locations = locationSummary(form);
+  const notes = [
+    locations && `Preferred location: ${locations}`,
+    nightlifeReference && `Nightlife Concierge proposal: ${nightlifeReference}`,
+    optional(form.additional_notes),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  // Ocean view only makes sense for the waterfront areas
+  const otherPreferences = offersOceanView(form.preferred_locations)
+    ? form.other_preferences
+    : form.other_preferences.filter((p) => p !== OCEAN_VIEW);
   return {
     purpose: form.purpose,
     visiting_from: form.visiting_from.trim(),
@@ -136,12 +183,12 @@ function buildPayload(form) {
           budget_covers: form.budget_covers,
         }
       : {}),
-    other_preferences: form.other_preferences.length ? form.other_preferences : undefined,
+    other_preferences: otherPreferences.length ? otherPreferences : undefined,
     full_name: form.full_name.trim(),
     email: form.email.trim(),
-    whatsapp_number: `${form.country_code}${local}`,
+    whatsapp_number: whatsappNumber(form),
     preferred_contact_method: form.preferred_contact_method,
-    additional_notes: optional(form.additional_notes),
+    additional_notes: optional(notes),
     accepted_terms: true,
   };
 }
@@ -228,11 +275,29 @@ const Stepper = ({ label, hint, value, min, onChange }) => (
 export default function TripRequestWizard({ open, onClose, initial }) {
   const { data: options, isLoading: optionsLoading, isError: optionsError, refetch } = useConciergeOptions();
   const createRequest = useCreateTripRequest();
+  const createNightlife = useCreateNightlifeRequest();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
+  // FE-70: Nightlife Concierge answers, the step inside it (null = not in it) and its proposal
+  const [night, setNight] = useState(EMPTY_NIGHTLIFE);
+  const [nightStep, setNightStep] = useState(null);
+  const [activeClub, setActiveClub] = useState(0);
+  const [nightResult, setNightResult] = useState(null);
+  const [proposalClosed, setProposalClosed] = useState(false);
+
+  const wantsNightlife = form.experiences.includes(NIGHTLIFE);
+  const nightlifeOptions = useNightlifeOptions(open && wantsNightlife);
+  const nightConfig = nightlifeOptions.data;
+  const venues = useMemo(() => nightConfig?.venues || [], [nightConfig]);
+  const venuesById = useMemo(() => Object.fromEntries(venues.map((v) => [v.business_id, v])), [venues]);
+  const addons = useMemo(() => (nightConfig?.addons || []).filter((a) => a.is_active !== false), [nightConfig]);
+  // Without published clubs the trip request still lists Nightlife and the team plans it by hand
+  const nightlifeOn = wantsNightlife && Boolean(nightConfig?.is_published) && venues.length > 0;
+  const pending = createRequest.isPending || createNightlife.isPending;
+  const showProposal = Boolean(result && nightResult && !proposalClosed);
 
   useEffect(() => {
     if (!open) return;
@@ -240,21 +305,39 @@ export default function TripRequestWizard({ open, onClose, initial }) {
     setForm({ ...EMPTY_FORM, ...initial });
     setError('');
     setResult(null);
+    setNight(EMPTY_NIGHTLIFE);
+    setNightStep(null);
+    setActiveClub(0);
+    setNightResult(null);
+    setProposalClosed(false);
     createRequest.reset();
+    createNightlife.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // The proposal's close button shows the "Request Received" screen; everywhere else it closes the modal
+  const close = () => {
+    if (pending) return;
+    if (showProposal) setProposalClosed(true);
+    else onClose();
+  };
 
   useEffect(() => {
     if (!open) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKey = (e) => e.key === 'Escape' && !createRequest.isPending && onClose();
-    document.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = previous;
-      document.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose, createRequest.isPending]);
+  }, [open]);
+
+  // Re-subscribed each render so Escape always sees the current step and proposal
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => e.key === 'Escape' && close();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
 
   const concierge = options?.concierge;
   const set = (field) => (value) => setForm((prev) => ({ ...prev, [field]: value }));
@@ -263,19 +346,84 @@ export default function TripRequestWizard({ open, onClose, initial }) {
   if (!open) return null;
 
   const next = () => {
+    if (nightStep !== null) {
+      const problem = validateNightlife(nightStep, night, venuesById, form);
+      setError(problem?.message || '');
+      if (problem) {
+        if (problem.index !== undefined) setActiveClub(problem.index);
+        return;
+      }
+      if (nightStep < 2) {
+        if (nightStep === 0) setActiveClub(0);
+        setNightStep(nightStep + 1);
+      } else {
+        setNightStep(null);
+        setStep(EXPERIENCES_STEP + 1);
+      }
+      return;
+    }
     const message = validateStep(step, form);
     setError(message || '');
-    if (!message) setStep((s) => s + 1);
+    if (message) return;
+    if (step === EXPERIENCES_STEP && nightlifeOn) setNightStep(0);
+    else setStep((s) => s + 1);
   };
 
+  const back = () => {
+    setError('');
+    if (nightStep !== null) {
+      setNightStep(nightStep === 0 ? null : nightStep - 1);
+    } else if (step === EXPERIENCES_STEP + 1 && nightlifeOn) {
+      setStep(EXPERIENCES_STEP);
+      setNightStep(2);
+    } else {
+      setStep((s) => s - 1);
+    }
+  };
+
+  const submitTrip = (nightlife) => {
+    createRequest.mutate(buildPayload(form, nightlife?.proposal?.reference), {
+      onSuccess: (data) => setResult(data),
+      onError: (err) =>
+        setError(nightlife ? `Your nightlife proposal is ready, but the trip request failed: ${err.message}` : err.message),
+    });
+  };
+
+  // The nightlife request goes first, so a club problem can be fixed before anything is saved.
+  // If the trip request then fails, a retry only resends the trip.
   const submit = () => {
     const message = validateStep(4, form);
     setError(message || '');
     if (message) return;
-    createRequest.mutate(buildPayload(form), {
-      onSuccess: (data) => setResult(data),
-      onError: (err) => setError(err.message),
+    if (!nightlifeOn || nightResult) {
+      submitTrip(nightResult);
+      return;
+    }
+    const payload = buildNightlifePayload(night, nightConfig, {
+      name: form.full_name.trim(),
+      email: form.email.trim(),
+      phone: whatsappNumber(form),
+      notes: form.additional_notes,
     });
+    createNightlife.mutate(payload, {
+      onSuccess: (data) => {
+        setNightResult(data);
+        submitTrip(data);
+      },
+      onError: (err) => setError(`Nightlife Concierge: ${err.message}`),
+    });
+  };
+
+  const addClub = () => {
+    setError('');
+    setNight((prev) => ({ ...prev, count: Math.min(prev.count + 1, Number(nightConfig?.max_clubs) || 3) }));
+    setNightStep(0);
+  };
+
+  const editClub = (index) => {
+    setError('');
+    setActiveClub(index);
+    setNightStep(1);
   };
 
   const copyReference = async () => {
@@ -290,24 +438,32 @@ export default function TripRequestWizard({ open, onClose, initial }) {
 
   const aside = STEP_ASIDE[step];
   const whatsappHelp = concierge?.whatsapp_number ? whatsappLink(concierge.whatsapp_number, 'Hello MyPal Concierge') : null;
+  const inNightlife = nightStep !== null || showProposal;
+  const railSteps = inNightlife ? NIGHT_STEPS : STEPS;
+  const railIndex = showProposal ? NIGHT_STEPS.length - 1 : inNightlife ? nightStep : step;
+  const nightlifeLoading = step === EXPERIENCES_STEP && wantsNightlife && nightlifeOptions.isLoading;
 
   return (
     <div className="concierge-font fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Plan your Lagos trip">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !createRequest.isPending && onClose()} />
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={close} />
 
-      <div className="relative flex max-h-[95vh] w-full max-w-[900px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div
+        className={`relative flex max-h-[95vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ${
+          inNightlife ? 'max-w-[1120px]' : 'max-w-[900px]'
+        }`}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 sm:px-7">
           <div className="flex items-center gap-2">
             <img src={mypallogo} alt="" className="h-7 w-7 rounded-md" />
             <span className="font-semibold text-gray-900">MyPal Concierge</span>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-gray-400 hover:text-gray-700" disabled={createRequest.isPending}>
+          <button type="button" onClick={close} aria-label="Close" className="rounded p-1 text-gray-400 hover:text-gray-700" disabled={pending}>
             <X size={20} />
           </button>
         </div>
 
-        {result ? (
+        {result && !showProposal ? (
           <SuccessScreen
             result={result}
             copied={copied}
@@ -316,19 +472,19 @@ export default function TripRequestWizard({ open, onClose, initial }) {
           />
         ) : (
           <div className="flex min-h-0 flex-1">
-            {/* Step rail */}
+            {/* Step rail: the trip steps, or the Nightlife Concierge steps while inside it */}
             <aside className="hidden w-56 shrink-0 flex-col justify-between border-r border-gray-100 bg-gray-50/60 p-5 md:flex">
               <ol className="space-y-5">
-                {STEPS.map((label, i) => (
+                {railSteps.map((label, i) => (
                   <li key={label} className="flex items-center gap-3">
                     <span
                       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                        i < step ? 'bg-emerald-500 text-white' : i === step ? 'bg-[#F4511E] text-white' : 'bg-gray-200 text-gray-500'
+                        i < railIndex ? 'bg-emerald-500 text-white' : i === railIndex ? 'bg-[#F4511E] text-white' : 'bg-gray-200 text-gray-500'
                       }`}
                     >
-                      {i < step ? <Check size={14} /> : i + 1}
+                      {i < railIndex ? <Check size={14} /> : i + 1}
                     </span>
-                    <span className={`text-sm ${i === step ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>{label}</span>
+                    <span className={`text-sm ${i === railIndex ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>{label}</span>
                   </li>
                 ))}
               </ol>
@@ -342,14 +498,38 @@ export default function TripRequestWizard({ open, onClose, initial }) {
               )}
             </aside>
 
-            {/* Step content */}
+            {showProposal ? (
+              <NightlifeProposal data={nightResult} onChange={setNightResult} venuesById={venuesById} />
+            ) : (
+            /* Step content */
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-7">
                 <p className="mb-1 text-xs font-medium text-[#F4511E] md:hidden">
-                  Step {step + 1} of {STEPS.length} · {STEPS[step]}
+                  {inNightlife ? 'Nightlife' : 'Step'} {railIndex + 1} of {railSteps.length} · {railSteps[railIndex]}
                 </p>
 
-                {optionsLoading ? (
+                {nightStep !== null ? (
+                  <>
+                    {nightStep === 0 && (
+                      <NightlifeVenuesStep night={night} setNight={setNight} config={nightConfig} venues={venues} venuesById={venuesById} form={form} />
+                    )}
+                    {nightStep === 1 && (
+                      <NightlifeDetailsStep
+                        night={night}
+                        setNight={setNight}
+                        config={nightConfig}
+                        venuesById={venuesById}
+                        form={form}
+                        active={activeClub}
+                        setActive={setActiveClub}
+                        onAddClub={addClub}
+                      />
+                    )}
+                    {nightStep === 2 && (
+                      <NightlifeOptionsStep night={night} setNight={setNight} config={nightConfig} venuesById={venuesById} addons={addons} onEdit={editClub} />
+                    )}
+                  </>
+                ) : optionsLoading ? (
                   <div className="flex h-64 items-center justify-center text-gray-400">
                     <Loader2 className="animate-spin" />
                   </div>
@@ -384,14 +564,11 @@ export default function TripRequestWizard({ open, onClose, initial }) {
                   </p>
                 )}
                 <div className="flex items-center justify-between gap-3">
-                  {step > 0 ? (
+                  {step > 0 || nightStep !== null ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setError('');
-                        setStep((s) => s - 1);
-                      }}
-                      disabled={createRequest.isPending}
+                      onClick={back}
+                      disabled={pending}
                       className="flex items-center gap-2 rounded-lg border border-gray-200 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
                     >
                       <ArrowLeft size={16} /> Back
@@ -399,29 +576,31 @@ export default function TripRequestWizard({ open, onClose, initial }) {
                   ) : (
                     <span />
                   )}
-                  {step < STEPS.length - 1 ? (
+                  {step < STEPS.length - 1 || nightStep !== null ? (
                     <button
                       type="button"
                       onClick={next}
-                      disabled={optionsLoading || optionsError}
+                      disabled={optionsLoading || optionsError || nightlifeLoading}
                       className="flex items-center gap-2 rounded-lg bg-[#F4511E] px-6 py-2.5 text-sm font-semibold text-white shadow-md shadow-orange-200 hover:bg-[#e04617] disabled:opacity-50"
                     >
-                      Next <ArrowRight size={16} />
+                      {nightlifeLoading && <Loader2 size={16} className="animate-spin" />}
+                      {nightStep === 1 ? 'Save & Continue' : 'Next'} <ArrowRight size={16} />
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={submit}
-                      disabled={createRequest.isPending}
+                      disabled={pending}
                       className="flex items-center gap-2 rounded-lg bg-[#F4511E] px-6 py-2.5 text-sm font-semibold text-white shadow-md shadow-orange-200 hover:bg-[#e04617] disabled:opacity-60"
                     >
-                      {createRequest.isPending ? <Loader2 size={16} className="animate-spin" /> : null}
-                      Submit Request {!createRequest.isPending && <ArrowRight size={16} />}
+                      {pending ? <Loader2 size={16} className="animate-spin" /> : null}
+                      Submit Request {!pending && <ArrowRight size={16} />}
                     </button>
                   )}
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
       </div>
@@ -624,6 +803,17 @@ function ExperiencesStep({ form, set, options }) {
 }
 
 function PreferencesStep({ form, set, options }) {
+  const experienceStyles = options.experience_styles.filter(({ value }) => !HIDDEN_EXPERIENCE_STYLES.includes(value));
+  const showOceanView = offersOceanView(form.preferred_locations);
+  const otherPreferences = options.other_preferences.filter(({ value }) => value !== OCEAN_VIEW || showOceanView);
+  const toggleLocation = (location) => {
+    const locations = toggle(form.preferred_locations, location);
+    set('preferred_locations')(locations);
+    // Untick ocean view once no waterfront area is picked, so a hidden choice isn't sent
+    if (!offersOceanView(locations) && form.other_preferences.includes(OCEAN_VIEW)) {
+      set('other_preferences')(form.other_preferences.filter((p) => p !== OCEAN_VIEW));
+    }
+  };
   return (
     <>
       <StepHeading
@@ -633,8 +823,8 @@ function PreferencesStep({ form, set, options }) {
       <div className="space-y-5">
         <div>
           <Label>Preferred experience style</Label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {options.experience_styles.map(({ value, label }) => (
+          <div className={`grid grid-cols-2 gap-2 ${experienceStyles.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
+            {experienceStyles.map(({ value, label }) => (
               <Chip
                 key={value}
                 selected={form.experience_style === value}
@@ -672,9 +862,32 @@ function PreferencesStep({ form, set, options }) {
           </div>
         </div>
         <div>
+          <Label optional>Preferred location</Label>
+          <div className="flex flex-wrap gap-2">
+            {LOCATIONS.map((location) => (
+              <Chip key={location} selected={form.preferred_locations.includes(location)} onClick={() => toggleLocation(location)}>
+                {location}
+              </Chip>
+            ))}
+            <Chip selected={form.preferred_locations.includes(OTHER_LOCATION)} onClick={() => toggleLocation(OTHER_LOCATION)}>
+              Other
+            </Chip>
+          </div>
+          {form.preferred_locations.includes(OTHER_LOCATION) && (
+            <input
+              value={form.preferred_location_other}
+              onChange={(e) => set('preferred_location_other')(e.target.value)}
+              placeholder="Enter your preferred location"
+              aria-label="Your preferred location"
+              className={`${inputClass} mt-3`}
+              maxLength={120}
+            />
+          )}
+        </div>
+        <div>
           <Label>Any other preferences?</Label>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {options.other_preferences.map(({ value, label }) => (
+            {otherPreferences.map(({ value, label }) => (
               <Checkbox
                 key={value}
                 checked={form.other_preferences.includes(value)}
@@ -755,7 +968,7 @@ function DetailsStep({ form, set, options }) {
             onChange={(e) => set('additional_notes')(e.target.value)}
             placeholder="Any special requests or information we should know?"
             rows={2}
-            maxLength={2000}
+            maxLength={1800}
             className={`${inputClass} h-auto resize-none py-2.5`}
           />
         </div>
