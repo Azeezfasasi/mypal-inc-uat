@@ -6,7 +6,7 @@ import 'rsuite/dist/rsuite-no-reset.min.css';
 import ScrollToTop from "./assets/components/ScrollToTop"
 import CookieConsent from "./assets/components/home-components/CookieConsent";
 
-// Pages are loaded on demand so visitors don't download the whole site up front
+// Pages are loaded on demand so visitors don't download the whole site up front.
 const Home = lazy(() => import("./Home"))
 const ServiceDetails = lazy(() => import("./services/ServiceDetails"))
 const Restaurant = lazy(() => import("./category/Restaurant"))
